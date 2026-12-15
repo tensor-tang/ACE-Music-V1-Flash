@@ -1,7 +1,10 @@
 """GPU regressions opt in with ACEMUSIC_TEST_CUDA=1 on an otherwise idle card."""
 
 import os
+import sys
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import RLock
 from unittest.mock import Mock, call, patch
 
@@ -9,6 +12,32 @@ from acemusic.backend.pytorch.memory_4gb import cache_bytes, enabled, storage_fo
 
 
 class MemorySwitch(unittest.TestCase):
+    def test_handoff_retries_a_temporarily_locked_acknowledgement(self):
+        from acemusic.backend.pytorch.memory_4gb import acknowledge
+        from acemusic.pipeline import Pipeline
+
+        with TemporaryDirectory() as work:
+            pipeline = Pipeline.__new__(Pipeline)
+            pipeline.logs = Path(work)
+            worker = Mock()
+            worker.process.poll.return_value = None
+            worker.send.side_effect = lambda request: acknowledge(request["ack"])
+            pipeline.workers = {"lm": worker}
+            real_replace = Path.replace
+            locked = iter((True, False))
+
+            def replace(source, target):
+                if next(locked):
+                    raise PermissionError("acknowledgement locked during publication")
+                return real_replace(source, target)
+
+            with (
+                patch.object(Path, "replace", autospec=True, side_effect=replace),
+                patch.object(Path, "read_text", side_effect=(PermissionError("acknowledgement locked"), "ok")),
+            ):
+                pipeline.control_memory("park")
+            self.assertEqual(list(pipeline.logs.iterdir()), [])
+
     def test_aot_storage_profile_distinguishes_incompatible_encoded_shapes(self):
         for threads in (1, 31, 32, 64):
             for requested in ("0", "1"):
@@ -90,6 +119,37 @@ class MemorySwitch(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("ACEMUSIC_TEST_CUDA") == "1", "requires an explicitly selected CUDA test card")
 class LosslessWeights(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "win32", "requires native Windows CUDA")
+    def test_windows_allocator_restores_the_original_graph_addresses_and_data(self):
+        import torch
+        from vllm.device_allocator import get_mem_allocator_instance
+
+        from acemusic.backend.pytorch.windows_cumem import install
+
+        install()
+        pool = get_mem_allocator_instance()
+        with pool.use_memory_pool("weights"):
+            values = torch.arange(4096, device="cuda", dtype=torch.float32)
+            output = torch.empty_like(values)
+        expected = values.cpu() * 2
+        original_address = values.data_ptr()
+        graph = torch.cuda.CUDAGraph()
+        with pool.cudagraph_pool() as graph_pool, torch.cuda.graph(graph, pool=graph_pool):
+            output.copy_(values * 2)
+        graph.replay()
+        torch.cuda.synchronize()
+        self.assertTrue(torch.equal(output.cpu(), expected))
+
+        pool.sleep(offload_tags=("weights", "cudagraph"))
+        self.assertTrue(all(data.is_asleep for data in pool.pointer_to_data.values()))
+        pool.wake_up()
+        graph.replay()
+        torch.cuda.synchronize()
+        self.assertEqual(values.data_ptr(), original_address)
+        self.assertTrue(torch.equal(output.cpu(), expected))
+        del graph, output, values
+        pool.release_pools()
+
     def test_packed_exponents_restore_escapes_and_replay_exactly(self):
         import torch
 
@@ -120,6 +180,9 @@ class LosslessWeights(unittest.TestCase):
         weight = torch.randn(1024, 1024, dtype=torch.bfloat16, device="cuda")
         activation = torch.randn(1, 1024, dtype=torch.bfloat16, device="cuda")
         encoded = ExactWeight(weight)
+        if sys.platform == "win32":
+            encoded.offload()
+            self.assertTrue(encoded.encoded.is_pinned())
         reference = torch.nn.functional.linear(activation, weight)
         stream = torch.cuda.Stream()
         stream.wait_stream(torch.cuda.current_stream())

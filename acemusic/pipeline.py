@@ -253,13 +253,25 @@ class Pipeline:
         )
         try:
             deadline = None if operation == "audio" else perf_counter() + 120
-            while not ack.exists():
+            access_deadline = None
+            while True:
+                try:
+                    result = ack.read_text(encoding="utf-8")
+                    break
+                except FileNotFoundError:
+                    pass
+                except PermissionError:
+                    # A just-published file can be temporarily locked on Windows.
+                    now = perf_counter()
+                    if access_deadline is None:
+                        access_deadline = now + 2
+                    elif now >= access_deadline:
+                        raise
                 if lm.process.poll() is not None:
                     raise RuntimeError("Language model exited during GPU memory handoff")
                 if deadline is not None and perf_counter() > deadline:
                     raise TimeoutError(f"Language model did not acknowledge memory {operation}")
                 sleep(0.005)
-            result = ack.read_text(encoding="utf-8")
             if operation == "audio":
                 try:
                     return json.loads(result)
@@ -268,7 +280,10 @@ class Pipeline:
             if result != "ok":
                 raise RuntimeError(f"GPU memory {operation} failed: {result}")
         finally:
-            ack.unlink(missing_ok=True)
+            try:
+                ack.unlink(missing_ok=True)
+            except PermissionError:
+                log.warning("Could not remove GPU handoff acknowledgement {}", ack)
 
     def prepare_dit_condition(self, condition):
         dit = self.workers["dit"]

@@ -7,6 +7,7 @@ The low-level asynchronous API uses Torch's current stream and can be CUDA-graph
 import ctypes as C
 import hashlib
 import os
+import sys
 from pathlib import Path
 
 import torch
@@ -111,6 +112,9 @@ class PackedBF16Weight:
         size = self.encoded.numel() + positions.numel() * 6
         self.ratio = size / (2 * self.count)
 
+    def offload(self):
+        self.encoded = self.encoded.cpu().pin_memory()
+
     def decode(self, encoded=None):
         encoded = self.encoded if encoded is None else encoded
         result = torch.empty(self.shape, device=self.device, dtype=torch.bfloat16)
@@ -127,7 +131,8 @@ def library():
     if _library is None:
         import nvidia.libnvcomp
 
-        path = Path(nvidia.libnvcomp.__file__).parent / "lib64/libnvcomp.so.6"
+        relative = "bin/nvcomp64_6.dll" if sys.platform == "win32" else "lib64/libnvcomp.so.6"
+        path = Path(nvidia.libnvcomp.__file__).parent / relative
         _library = C.CDLL(str(path))
         ptr, size = C.c_void_p, C.c_size_t
         _library.nvcompBatchedANSCompressGetMaxOutputChunkSize.argtypes = [size, CompressOptions, C.POINTER(size)]
@@ -292,18 +297,21 @@ class ExactWeight:
 
 @torch.library.custom_op("acemusic_lossless::restore", mutates_args=())
 def restore(encoded: torch.Tensor, anchor: torch.Tensor, key: int, rows: int, columns: int) -> torch.Tensor:
-    return _weights[key].decode(encoded)
+    weight = _weights[key]
+    return weight.decode(encoded.to(weight.device, non_blocking=True))
 
 
 @restore.register_fake
 def _restore_fake(encoded, anchor, key, rows, columns):
-    return torch.empty((rows, columns), dtype=torch.bfloat16, device=encoded.device)
+    return torch.empty((rows, columns), dtype=torch.bfloat16, device=anchor.device)
 
 
 def restored(weight, anchor=None):
     # The activation dependency prevents a compiler from hoisting all decoded
     # matrices to the start of the graph and retaining the complete BF16 model.
-    encoded = weight.encoded.to(weight.device, non_blocking=True)
+    encoded = weight.encoded
+    if anchor is None or sys.platform != "win32":
+        encoded = encoded.to(weight.device, non_blocking=True)
     return restore(encoded, encoded if anchor is None else anchor, weight.key, *weight.shape)
 
 
@@ -353,6 +361,11 @@ def install_vllm():
                     _linears[identity] = ExactWeight(layer.weight, name=layer.prefix)
             else:
                 _linears[identity] = ExactWeight(layer.weight, name=layer.prefix)
+            if sys.platform == "win32" and layer.weight.numel() >= 8 * 1024**2:
+                # Windows desktop and the WDDM driver leave less room for cold-start
+                # scratch. Keep the largest lossless payloads in pinned host memory
+                # and transfer them at the same activation-dependent decode point.
+                _linears[identity].offload()
             layer.weight.data = torch.empty(0, dtype=layer.weight.dtype, device="cpu")
         layer.exact_weight = _linears[identity]
 

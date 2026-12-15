@@ -63,7 +63,7 @@ step15-rocm = [
     { name = "diffusers" },
 ]
 vllm = [
-    { name = "nvidia-libnvcomp-cu13", marker = "sys_platform == 'linux'" },
+    { name = "nvidia-libnvcomp-cu13", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
     { name = "torch", version = "2.14.0+cu130", source = { registry = "https://download.pytorch.org/whl/cu130" }, marker = "sys_platform == 'win32'" },
     { name = "torchaudio", version = "2.11.0+cu130", source = { registry = "https://download.pytorch.org/whl/cu130" }, marker = "sys_platform == 'win32'" },
     { name = "torchvision", version = "0.29.0+cu130", source = { registry = "https://download.pytorch.org/whl/cu130" }, marker = "sys_platform == 'win32'" },
@@ -73,7 +73,7 @@ vllm = [
     { name = "vllm", version = "0.34.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
 ]
 vram4gb = [
-    { name = "nvidia-libnvcomp-cu13", marker = "sys_platform == 'linux'" },
+    { name = "nvidia-libnvcomp-cu13", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
 ]
 yue2 = [
     { name = "tiktoken" },
@@ -96,8 +96,8 @@ requires-dist = [
     { name = "mlx-dspark", marker = "platform_machine == 'arm64' and sys_platform == 'darwin' and extra == 'mlx'", specifier = "==0.21.3" },
     { name = "mlx-lm", marker = "platform_machine == 'arm64' and sys_platform == 'darwin' and extra == 'mlx'", specifier = ">=0.32.2" },
     { name = "numpy", specifier = ">=2.3" },
-    { name = "nvidia-libnvcomp-cu13", marker = "sys_platform == 'linux' and extra == 'vllm'", specifier = "==6.1.0.15" },
-    { name = "nvidia-libnvcomp-cu13", marker = "sys_platform == 'linux' and extra == 'vram4gb'", specifier = "==6.1.0.15" },
+    { name = "nvidia-libnvcomp-cu13", marker = "(sys_platform == 'linux' and extra == 'vllm') or (sys_platform == 'win32' and extra == 'vllm')", specifier = "==6.1.0.15" },
+    { name = "nvidia-libnvcomp-cu13", marker = "(sys_platform == 'linux' and extra == 'vram4gb') or (sys_platform == 'win32' and extra == 'vram4gb')", specifier = "==6.1.0.15" },
     { name = "py3langid", specifier = ">=0.3,<0.4" },
     { name = "pypinyin", marker = "platform_machine == 'arm64' and sys_platform == 'darwin' and extra == 'mlx'", specifier = ">=0.53,<1" },
     { name = "pypinyin", marker = "extra == 'step10'", specifier = ">=0.53,<1" },
@@ -2860,6 +2860,7 @@ source = { registry = "https://pypi.org/simple" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/58/70/0d82c40edf1cd7cae2d77c18244c88ab76055ad282af2eab68a1cf25c36a/nvidia_libnvcomp_cu13-6.1.0.15-py3-none-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:4c608c1feba665a84d77f4c25cecb990bb0ab7b3d698541951a2fd3f9b6e98d3", size = 40550973, upload-time = "2026-12-01T18:28:57.455Z" },
     { url = "https://files.pythonhosted.org/packages/d5/a5/eef13e7adb6cbe4180aa171a55b29018ab67e2889999fd162a2410681e1e/nvidia_libnvcomp_cu13-6.1.0.15-py3-none-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:b31fb4cce395ecb0dcf33be08735e9efc37df780112626c15bbd15522a10ecf0", size = 36430007, upload-time = "2026-12-01T18:29:20.757Z" },
+    { url = "https://files.pythonhosted.org/packages/a8/81/5ab47ed80f29454795d87f8513d6da8d16b0ea4007fc6bf34bd2b688c0b9/nvidia_libnvcomp_cu13-6.1.0.15-py3-none-win_amd64.whl", hash = "sha256:d4803ed280e0691b204a0087eb6ba2326dd7d3066c4b0b8bc2352d739fd65673", size = 27275094, upload-time = "2026-12-01T18:30:05.443Z" },
 ]
 
 [[package]]

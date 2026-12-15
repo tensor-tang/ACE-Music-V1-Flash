@@ -292,6 +292,9 @@ class AceMusicFlashLoopLM(LMStages):
                 worker_extension_cls=f"{__package__}.memory_4gb.PreserveCacheWorker",
                 compilation_config={"cudagraph_capture_sizes": [1, 2, 4]},
             )
+        lossless_revision = f"5-{storage_format()}" if self.memory_4gb else None
+        if lossless_revision and os.name == "nt":
+            lossless_revision += "-host-linears"
         # ACEMUSIC_SPLIT_VOCAB=1 keeps the embedding's text rows off the GPU in the music
         # stage (lm_vocab_split), on the native CUDA adapter. A drafter should then be one
         # reduced by lm_reduce_drafter.py, or it brings a full table of its own.
@@ -336,7 +339,7 @@ class AceMusicFlashLoopLM(LMStages):
                 vocab_split_limit=self.text_limit if self.split_vocab else None,
                 # ANS and packed storage have different encoded tensor shapes.
                 # They must never reuse one another's AOT compilation artifacts.
-                lossless_revision=f"5-{storage_format()}" if self.memory_4gb else None,
+                lossless_revision=lossless_revision,
             ),
             logits_processors=[
                 f"{__package__}.lm_vocab_limit:TextVocabLimit",

@@ -96,6 +96,10 @@ def register():
     """vLLM general plugin entry point. Model classes are imported on demand."""
     from vllm import ModelRegistry
 
+    if sys.platform == "win32" and os.environ.get("ACEMUSIC_VRAM_4GB") == "1":
+        from .windows_cumem import install
+
+        install()
     ModelRegistry.register_model(AMD_ARCHITECTURE, f"{PACKAGE}.lm_loop_rocm:AceAmdFlashLoop2")
     ModelRegistry.register_model(NATIVE_ARCHITECTURE, f"{PACKAGE}.lm_loop_native:AceNativeFlashLoop2")
     # Every vLLM process that builds or loads the model runs this entry point, so a

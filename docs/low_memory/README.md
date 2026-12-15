@@ -8,13 +8,20 @@
 CUDA_VISIBLE_DEVICES=5 acemusic serve --models /path/to/ACE-Music-V1-Flash --vram-4gb
 ```
 
+原生 Windows 可在 PowerShell 中启动：
+
+```powershell
+acemusic service start --models .\models --vram-4gb
+```
+
 Python 入口支持同名参数；也可以设置 `ACEMUSIC_VRAM_4GB=1`。每个实例只使用 `CUDA_VISIBLE_DEVICES` 选中的一张卡，LM 和音频模型共用该卡的一个 CUDA 进程/上下文。这里的 GB 按十进制计算：4,000,000,000 字节，比 4 GiB 更严格。
 
-目前验证环境是 Linux、CUDA 13、PyTorch 2.14.0、vLLM 0.34.0、nvCOMP 6.1、NVIDIA H20。托管 vLLM 环境会安装所需的 nvCOMP 库；已有手动环境可执行 `uv pip install --python /path/to/python nvidia-libnvcomp-cu13==6.1.0.15`。权重仍使用原 BF16 `lm/`、`dit/` 和 `decoder/`。
+Linux 实测环境为 CUDA 13、PyTorch 2.14.0、vLLM 0.34.0、nvCOMP 6.1 和 NVIDIA H20。原生 Windows 使用项目锁定的 Windows vLLM 与 CUDA 13。两种平台的托管 vLLM 环境都会安装 nvCOMP 6.1。手动环境可执行 `uv pip install --python /path/to/python nvidia-libnvcomp-cu13==6.1.0.15`。权重使用原始 BF16 `lm/`、`dit/` 和 `decoder/`。
 
 ## 如何节省显存
 
 - LM 矩阵以无损格式存储，每次计算前恢复原始 BF16 位模式，再使用 vLLM 原来的矩阵乘法。固定宽度指数编码保留全部符号和尾数，异常值保留原始 16 位；压缩不合适的矩阵使用 nvCOMP ANS。加载时逐矩阵检查逐位恢复结果。
+- Windows 将较大的压缩矩阵保留在锁页主存，在对应的 BF16 计算前传入 GPU，以降低模型装载的整卡显存峰值。CUDA 驱动在切换阶段时保留虚拟地址，恢复后可继续回放原 CUDA Graph。
 - 全词表的 embedding 保留在主存。支持 AVX512 BF16、至少 32 个计算线程的 CPU 用原 BF16 权重计算完整输出头；其他机器使用分块 GPU 输出头。没有删减词表，也没有通过屏蔽 token 节省内存。
 - LM 和音频阶段交替占用同一 GPU。暂停 LM 后，保存全部 vLLM 内存池，包括 KV、循环状态和 CUDA Graph 相关数据；恢复时保持原地址。不会使用丢弃 KV 的普通 sleep 调用。
 - DiT 的 12 个 block 按需交换，两个文本编码器分别加载，DiT 与音频解码器轮流驻留。FP32 解码器还分开驻留共享前缀与双声道分支；明确设置的解码精度会保留。
@@ -44,6 +51,8 @@ CPU 输出头的速度取决于 CPU 带宽、BF16 指令和线程数。`ACEMUSIC
 实测机器为 8 张 H20 的服务器，CPU 为双路 AMD EPYC 9K84；保留原 GPU 3 服务，使用其他卡进行独立实验。这里是在大显存卡上测到程序占用低于 4 GB；没有物理 4 GB 卡可供验证，不能据此承诺其他架构和驱动上的峰值及速度。
 
 完整原始日志、NVML 采样和生成文件保存在测试机 `<EVIDENCE_DIR>`，不提交音乐文件和模型权重。最终测量汇总见本目录的 `results.json`。
+
+原生 Windows 11 另在 RTX 5060（8 GB）上实测，使用 BF16 原权重、Windows vLLM 0.33.0 和同一随机种子。启动和预热整卡峰值为 3,490,709,504 字节，20 秒及约 60 秒正式生成的整卡峰值均为 3,497,000,960 字节。20 秒测试与权重主存卸载前的 BF16 参考相比，原始浮点 PCM 和导出的 WAV 均逐字节一致。约 60 秒的测试生成并导出用时 312.2 秒。峰值包含 Windows 桌面占用。
 
 2026-12-15 常驻服务实测（相同描述、seed 42；预热完成后从 CLI 发起请求，计时包括生成与 FLAC 导出）：
 

@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+from time import perf_counter, sleep
 
 
 def enabled():
@@ -118,7 +119,15 @@ def acknowledge(path, error=None, result=None):
     import json
 
     temporary.write_text(error or (json.dumps(result) if result is not None else "ok"), encoding="utf-8")
-    temporary.replace(target)
+    deadline = perf_counter() + 2
+    while True:
+        try:
+            temporary.replace(target)
+            return
+        except PermissionError:
+            if perf_counter() >= deadline:
+                raise
+            sleep(0.005)
 
 
 class BlockSwap:
