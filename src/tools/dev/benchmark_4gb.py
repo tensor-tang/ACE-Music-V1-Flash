@@ -36,6 +36,12 @@ def main():
     parser.add_argument("--models", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--duration", type=int, default=6)
+    parser.add_argument(
+        "--caption",
+        default="Instrumental melodic piano and acoustic guitar, warm bass, gentle drums, expressive evolving melody, studio recording.",
+    )
+    parser.add_argument("--lyrics-file", type=Path)
+    parser.add_argument("--abc", action="store_true")
     parser.add_argument("--whole-song", action="store_true")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
@@ -64,7 +70,7 @@ def main():
         "--out",
         str((args.out / "songs").resolve()),
         "--caption",
-        "Instrumental melodic piano and acoustic guitar, warm bass, gentle drums, expressive evolving melody, studio recording.",
+        args.caption,
         "--duration",
         str(args.duration),
         "--seed",
@@ -76,6 +82,10 @@ def main():
         command += ["--kv-cache-memory-bytes", str(1024**3), "--gpu-memory-utilization", "0.20"]
     if args.whole_song:
         command.append("--whole-song")
+    if args.lyrics_file is not None:
+        command += ["--lyrics", args.lyrics_file.read_text(encoding="utf-8")]
+    if args.abc:
+        command.append("--abc")
     readings = []
     stop = threading.Event()
     start = time.monotonic()
