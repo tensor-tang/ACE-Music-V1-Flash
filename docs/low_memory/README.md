@@ -70,6 +70,8 @@ GPU 6 的共享进程 299.04 秒整曲重放峰值 3,566,272,512 字节；GPU 4 
 
 显卡回归覆盖全部 65,536 个 BF16 位模式的 ANS 恢复、指数编码异常值、CUDA Graph 重放和原矩阵乘法一致性。音频设置恢复、异常后恢复、一次音频窗口只交接一次、辅助转谱保留精度转 CPU、设置持久化和网页开关也有回归检查。
 
-主观试听是独立验收项；本次自动执行环境不能听音频，不将数值检查描述为已完成主观听感验收。
+主观试听是独立验收项。用户已于 2026-12-15 检查试听包并反馈“我看过了没问题”，人工验收已确认；数值检查的范围仍按以上记录说明。
 
-必需检查已执行：Rust build/test/clippy、CLI compatibility、service、HTTP parity、完整 Python unittest、网页 Node 测试、显卡回归、CLI 文档与 uv.lock 检查。完整 Python 检查的 3 项错误（CPU 模型测试误选已安装的 GPU-only FLA）和 HTTP parity 的 2 项失败（FLAC 固定哈希、历史列表排序）均在保留的基线提交 `5b17b88` 的独立工作树和基线二进制上复现。未修改这些原有测试的预期来掩盖失败。详细计数与日志名见 `results.json`。
+必需检查已执行：Rust build/test/clippy、CLI compatibility、service、HTTP parity、完整 Python unittest、网页 Node 测试、显卡回归、CLI 文档与 uv.lock 检查。完整 Python 检查的 3 项错误（CPU 模型测试误选已安装的 GPU-only FLA）和 HTTP parity 的 2 项失败（FLAC 固定哈希、历史列表排序）均在保留的基线提交的独立工作树和基线二进制上复现。基线原为 `5b17b88`，按用户要求更改提交作者后为 `3689e92`，代码树相同。未修改这些原有测试的预期来掩盖失败。详细计数与日志名见 `results.json`。
+
+8080 部署模板和启停说明见 [deployment_8080.md](deployment_8080.md)。

@@ -1,6 +1,6 @@
 {
   "date": "2026-12-15",
-  "baseline_commit": "5b17b88",
+  "baseline_commit": "3689e922aad3556d6adabe16bb3edd9463f6a844",
   "scope": "Each instance uses one GPU. Separate cards run independent experiments; original GPU 3 service was retained.",
   "limit_bytes": 4000000000,
   "measurement": "NVML v2 whole-device used, every 2 ms; driver reserved excluded as in nvidia-smi memory.used",
@@ -174,9 +174,11 @@
     "HTTP parity legacy library sorting differs from golden/order between fixture runs."
   ],
   "subjective_listening": {
-    "completed": false,
+    "completed": true,
     "preview": "final-listening-preview.mp3",
-    "reason": "This agent cannot hear audio; a human audition was requested under AGENTS.md."
+    "confirmed_by": "user",
+    "confirmation": "我看过了没问题",
+    "confirmation_date": "2026-12-15"
   },
   "evidence_directory": "<EVIDENCE_DIR>",
   "limitations": [
@@ -359,5 +361,79 @@
     "timing_note": "Includes cold start, plan, ABC and audio export; concurrently ran independent browser restart tests on another GPU. Not comparable to resident timings.",
     "abc_tokens": 3275,
     "music_tokens": 7328
+  },
+  "baseline_commit_before_author_rewrite": "5b17b88",
+  "commit_author_rewrite": {
+    "author": "tensor-tang",
+    "mapping": {
+      "5b17b88d382948355ac4789ed633c3b29054f115": "3689e922aad3556d6adabe16bb3edd9463f6a844",
+      "2cb30a85ae409cfa4139cb47e3fe198375379a78": "c36775aeca0b0c232ebfe7b0c38fac45602cb278",
+      "1d3295cc5793fb54c1ca1aeaa7915a8eff8c3453": "0c94421df21621408ed79ffd8a87d24ff021abd1"
+    },
+    "trees_unchanged": true
+  },
+  "deployment_checks": {
+    "cargo_build_locked": "passed",
+    "cargo_test_locked": "129 passed",
+    "cargo_clippy_all_targets_deny_warnings": "passed",
+    "cli_service": "31 run, 0 failures, 1 skipped; includes background --vram-4gb regression",
+    "cli_compatibility": "13 passed, 70 invocations compared",
+    "http_parity": "34 run, 2 previously baseline-reproduced failures (FLAC hash and history sorting)",
+    "python_unittest": "320 run, 3 previously baseline-reproduced CPU/FLA errors, 16 skipped"
+  },
+  "deployment_8080": {
+    "port": 8080,
+    "listen": "0.0.0.0",
+    "upstream_port": 18080,
+    "gpu": 5,
+    "vram_4gb": true,
+    "warmup_seconds": 80.627,
+    "smoke_seconds": 7.785,
+    "readiness": "ready",
+    "peak_device_bytes": 3631284224,
+    "sampling_interval_seconds": 0.002,
+    "precision": "bf16",
+    "browser": {
+      "results": [
+        {
+          "host": "http://127.0.0.1:8080",
+          "ready": "ready",
+          "active": true,
+          "saved": true,
+          "precision": "bf16",
+          "checkbox_checked": true,
+          "browser_generation": null,
+          "errors": [],
+          "passed": true
+        },
+        {
+          "host": "http://music.example:8080",
+          "ready": "ready",
+          "active": true,
+          "saved": true,
+          "precision": "bf16",
+          "checkbox_checked": true,
+          "browser_generation": {
+            "status": "complete",
+            "download_bytes": 911325
+          },
+          "errors": [],
+          "passed": true
+        }
+      ],
+      "passed": true
+    }
+  },
+  "privacy_review": {
+    "real_host_addresses_removed": true,
+    "absolute_server_paths_removed": true,
+    "process_identifiers_removed": true,
+    "private_runtime_configuration": "kept outside repository",
+    "git_author_identity": "preserved as explicitly requested",
+    "unpublished_history_redacted": true,
+    "historical_files_redacted": 4,
+    "credential_scan": "No literal credentials found; CI secret and shell-variable references are retained",
+    "tracked_content_scan": "passed",
+    "unpublished_history_scan": "passed"
   }
 }

@@ -26,3 +26,10 @@ build/
 /src/desktop/src-tauri/gen/
 /src/desktop/src-tauri/target/
 .vscode/settings.json
+
+# Local credentials and machine-specific deployment settings.
+.env
+.env.*
+!.env.example
+.envrc
+/deployment.local/

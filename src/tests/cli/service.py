@@ -498,6 +498,13 @@ class NativeService(unittest.TestCase):
         self.assertEqual((self.root / "audio/engine.pid").read_text(), pid)
         self.assertEqual(self.cli("shutdown").returncode, 2)
 
+    def test_background_start_accepts_the_4gb_switch(self):
+        arguments = self.background_setup()
+        result = self.cli(*arguments, "--vram-4gb")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["readiness"], "ready")
+        self.assertIs(self.call("/api/launch")["applied"]["vram_4gb"], True)
+
     def test_background_start_forwards_options(self):
         arguments = self.background_setup()
         options = {

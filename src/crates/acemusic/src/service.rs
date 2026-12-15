@@ -526,7 +526,7 @@ impl Service {
         command.env("ACEMUSIC_SERVICE_LOG", &log);
         command.arg("serve");
         for (name, value) in options.as_object().context("Invalid launch options")? {
-            if matches!(name.as_str(), "staged" | "fixed-window") {
+            if matches!(name.as_str(), "staged" | "fixed-window" | "vram-4gb") {
                 if value == "true" {
                     command.arg(format!("--{name}"));
                 }
