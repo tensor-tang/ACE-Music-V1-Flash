@@ -25,6 +25,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+vram4gb = ["nvidia-libnvcomp-cu13==6.1.0.15; sys_platform == 'linux'"]
 # Apple silicon only; the markers leave this extra empty on Linux and Windows. mlx-dspark
 # is pinned exactly: backend/mlx/sampled_round.py replaces functions inside its sampled
 # decoding round, which a newer release may rearrange.
@@ -73,6 +74,8 @@ encoder-quant = [
 # from [tool.uv.sources], with the PyTorch release it is linked against. tornado is there
 # because pyzmq needs it under the Windows proactor event loop.
 vllm = [
+    # Lossless BF16 storage for the one-click single-card memory mode.
+    "nvidia-libnvcomp-cu13==6.1.0.15; sys_platform == 'linux'",
     "vllm>=0.34; sys_platform == 'linux'",
     "vllm==0.33.0; sys_platform == 'win32'",
     "torch==2.14.0; sys_platform == 'win32'",

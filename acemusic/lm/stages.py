@@ -631,6 +631,20 @@ def serve(load, checkpoint: Path, *, backend: str, apc: bool = False):
                 if not line.strip():
                     continue
                 request = json.loads(line)
+                if request.get("control") in ("park", "restore", "audio"):
+                    from ..backend.pytorch.memory_4gb import acknowledge
+
+                    try:
+                        result = (
+                            model.control_audio(request["request"])
+                            if request["control"] == "audio"
+                            else model.control_memory(request["control"])
+                        )
+                    except Exception as error:
+                        acknowledge(request["ack"], f"{type(error).__name__}: {error}")
+                    else:
+                        acknowledge(request["ack"], result=result)
+                    continue
                 if "control" in request:
                     model.controls.apply(request)
                 else:

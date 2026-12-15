@@ -59,6 +59,10 @@ class AceLoopedQwen35ForConditionalGeneration(Qwen3_5ForConditionalGeneration):
                 target.get_submodule(module_name).register_parameter(parameter_name, value)
 
         sample = next(decoder.parameters())
+        from .memory_4gb import enabled as memory_4gb
+
+        if memory_4gb():
+            sample = torch.empty(0, device="cuda", dtype=sample.dtype)
         width = decoder.config.hidden_size
         generator = torch.Generator(device=sample.device).manual_seed(42)
         state = torch.randn(
@@ -71,6 +75,13 @@ class AceLoopedQwen35ForConditionalGeneration(Qwen3_5ForConditionalGeneration):
         # The loop state starts from an identity projection with e^-1 decay.
         # A fixed table keeps a position's random initial state stable across cache reuse.
         self.register_buffer("initial_state", state, persistent=False)
+        if memory_4gb():
+            from vllm.utils.torch_utils import get_accelerator_view_from_cpu_tensor
+
+            # Each token reads one 2,048-value row. Keeping all 24,576 rows on
+            # the card would waste 96 MiB; UVA reads the same pinned host bits.
+            self.initial_state_host = state.cpu().pin_memory()
+            self.initial_state = get_accelerator_view_from_cpu_tensor(self.initial_state_host)
         self.register_buffer(
             "injection_projection",
             torch.eye(width, device=sample.device, dtype=sample.dtype),

@@ -22,6 +22,23 @@ function context() {
   });
 }
 
+test('the single-card 4 GB checkbox is saved independently of automatic tuning', () => {
+  const page = context();
+  vm.runInContext(settings, page);
+  page.$('launch-loop-depth').value = '2';
+  for (const mode of ['auto', 'off', 'manual']) {
+    page.launch = { recommended: { runtime:'vllm' }, saved:{ mode } };
+    vm.runInContext('launchPlan=launch', page);
+    page.document.querySelector = () => ({value:mode});
+    for (const checked of [true, false]) {
+      page.$('launch-vram_4gb').checked = checked;
+      assert.equal(vm.runInContext('launchChoices()',page).vram_4gb, checked);
+    }
+  }
+  const html = fs.readFileSync(path.resolve(__dirname, '../../web/index.html'), 'utf8');
+  assert.ok(html.indexOf('id="launch-vram_4gb"') < html.indexOf('id="launch-manual"'));
+});
+
 test('manual edits preserve hidden choices without saving environment overrides', () => {
   const page = context();
   page.launch = {

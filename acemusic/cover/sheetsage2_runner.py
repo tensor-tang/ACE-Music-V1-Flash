@@ -16,6 +16,7 @@ Both write one JSON object to ``--result`` (default: standard output).
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -25,6 +26,8 @@ from pathlib import Path
 
 def device_name(torch):
     """The GPU when there is one: CUDA, then Apple's Metal; otherwise the CPU."""
+    if os.environ.get("ACEMUSIC_VRAM_4GB") == "1":
+        return "cpu"
     if torch.cuda.is_available():
         return "cuda"
     if getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():

@@ -292,6 +292,8 @@ def worker_commands(args):
     --lm-backend cpp`` therefore renders the DiT and the decoder with PyTorch and the
     language model with ``acemusic-lm``.
     """
+    if getattr(args, "vram_4gb", False):
+        os.environ["ACEMUSIC_VRAM_4GB"] = "1"
     apple = platform.system() == "Darwin" and platform.machine() == "arm64"
     audio = args.backend or ("mlx" if apple else "pytorch")
     if audio == "cpp":
@@ -304,6 +306,12 @@ def worker_commands(args):
         )
     # The C++ audio programs bring the C++ language model unless --lm-backend names another.
     lm = args.lm_backend or language_model_default(audio, apple, args.ar_python)
+    if os.environ.get("ACEMUSIC_VRAM_4GB") == "1" and (audio != "pytorch" or lm != "vllm"):
+        raise ValueError("The 4 GB switch currently requires PyTorch audio and the vLLM language model")
+    if os.environ.get("ACEMUSIC_VRAM_4GB") == "1":
+        for name in ("lm_device", "audio_device"):
+            if getattr(args, name, None) not in (None, "cuda", "cuda:0"):
+                raise ValueError("4 GB mode shares one CUDA device; select the card with CUDA_VISIBLE_DEVICES")
     if lm == "vllm" and args.bits is not None:
         # vLLM reads the width a checkpoint was written with, so --bits picks the directory.
         args.target = vllm_checkpoint(args.models, args.target, args.bits)
@@ -477,6 +485,11 @@ def worker_commands(args):
 
 def add_model_arguments(parser):
     """Model locations and Python environments shared by the command line and the service."""
+    parser.add_argument(
+        "--vram-4gb",
+        action="store_true",
+        help="Single-GPU 4 GB mode: preserve precision and swap weights/cache through host RAM",
+    )
     parser.add_argument(
         "--models",
         type=Path,

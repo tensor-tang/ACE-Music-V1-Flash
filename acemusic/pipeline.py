@@ -1,11 +1,13 @@
 """Run the language model and audio processes for a session, or for several sessions whose
 language-model stages are decoded together, and publish each session's ordered events."""
 
+import json
 import os
+from functools import wraps
 from pathlib import Path
 from queue import Queue
-from threading import Lock, Thread
-from time import perf_counter
+from threading import RLock, Thread
+from time import perf_counter, sleep
 from uuid import uuid4
 
 import numpy as np
@@ -16,6 +18,53 @@ from .session import Session
 from .timeline import CODEC_TAIL, CONTEXT, FRAME_RATE, SAMPLE_RATE, SAMPLES_PER_FRAME, WINDOW_FRAMES
 
 log = get_logger("pipeline")
+
+
+def one_audio_handoff(function):
+    """Keep the LM parked through a window's DiT and decoder, including its first packet."""
+
+    @wraps(function)
+    def render(self, *args, **kwargs):
+        if not self.memory_4gb:
+            return function(self, *args, **kwargs)
+        with self.audio:
+            self.control_memory("park")
+            self.memory_batch_depth += 1
+            try:
+                return function(self, *args, **kwargs)
+            finally:
+                self.memory_batch_depth -= 1
+                self.control_memory("restore")
+
+    return render
+
+
+class MemoryAudioWorker:
+    """Audio RPC client sharing the language model worker's single GPU context."""
+
+    def __init__(self, pipeline, command):
+        self.pipeline = pipeline
+        self.process = pipeline.workers["lm"].process
+        self.ready = None
+        self.assets = {
+            "dit_assets": command[command.index("--dit") + 1],
+            "decoder_assets": command[command.index("--decoder") + 1],
+        }
+
+    def wait_ready(self):
+        if self.ready is None:
+            self.pipeline.control_memory("park")
+            self.ready = self.pipeline.control_memory("audio", self.assets)
+
+    def call(self, request):
+        self.wait_ready()
+        return self.pipeline.control_memory("audio", request)
+
+    def close(self):
+        pass  # The LM process owns these models and their CUDA context.
+
+    def detach(self):
+        pass
 
 
 def report_music(session, *, finished=False):
@@ -57,6 +106,8 @@ class Pipeline:
 
     staged = False
     warmup = False
+    memory_4gb = False
+    memory_batch_depth = 0
 
     def __init__(self, commands: dict, logs: Path, *, staged: bool = False, on_load=None, quiet: bool = False):
         logs.mkdir(parents=True, exist_ok=True)
@@ -73,18 +124,23 @@ class Pipeline:
         # audio models start, for a GPU that cannot hold both. Audio begins after the last
         # music token instead of streaming alongside the language model.
         self.staged = staged
+        self.memory_4gb = os.environ.get("ACEMUSIC_VRAM_4GB") == "1"
         # Low-VRAM mode (chosen for small GPUs): hold the language model while a window renders,
         # so the two workers do not time-slice the GPU. A large GPU runs both at once.
-        self.pause_lm = os.environ.get("ACEMUSIC_LOW_VRAM") == "1"
+        self.pause_lm = os.environ.get("ACEMUSIC_LOW_VRAM") == "1" and not self.memory_4gb
         self.workers = {}
         # One audio call at a time: sessions of a group render in their own threads.
-        self.audio = Lock()
+        self.audio = RLock()
         log.debug("model processes: {}", {name: " ".join(command) for name, command in commands.items()})
         try:
             if staged:
                 log.info("staged mode: the language model runs alone, then the DiT and decoder")
                 self.start("lm")
             else:
+                if self.memory_4gb:
+                    # Do not overlap startup allocations in the two processes.
+                    self.start("lm")
+                    self.workers["lm"].wait_ready()
                 self.start("lm", "dit", "decoder")
         except Exception:
             # A later executable can be missing after the first model process was started.
@@ -102,9 +158,16 @@ class Pipeline:
         if "dit" in names and "dit" not in self.workers and self.commands.get("audio"):
             # Audio calls are sequential. The language model keeps draining on its own worker.
             log.info("starting the audio worker (DiT and decoder load together)")
-            self.workers["dit"] = self.workers["decoder"] = Worker(
-                self.commands["audio"], self.logs / "audio.log", on_load=self.on_load, quiet=self.quiet, name="audio"
-            )
+            if self.memory_4gb:
+                self.workers["dit"] = self.workers["decoder"] = MemoryAudioWorker(self, self.commands["audio"])
+            else:
+                self.workers["dit"] = self.workers["decoder"] = Worker(
+                    self.commands["audio"],
+                    self.logs / "audio.log",
+                    on_load=self.on_load,
+                    quiet=self.quiet,
+                    name="audio",
+                )
 
     def restart_exited(self):
         """Start again a resident process that has exited, for example one the system ended
@@ -126,6 +189,12 @@ class Pipeline:
 
     def take_stage(self, stage):
         """Staged mode: hand the device to the language model or to the audio models."""
+        if self.memory_4gb:
+            self.start("lm")
+            if stage != "lm":
+                self.control_memory("park")
+                self.start("dit", "decoder")
+            return
         if stage == "lm":
             log.info("handing the device to the language model")
             self.stop("dit", "decoder")
@@ -164,7 +233,42 @@ class Pipeline:
     def call_audio(self, name, request):
         """One request to the DiT or the decoder, never interleaved with another session's."""
         with self.audio:
-            return self.workers[name].call({**request, **({"_warmup": True} if self.warmup else {})})
+            handoff = self.memory_4gb and not self.memory_batch_depth
+            if handoff:
+                self.control_memory("park")
+            try:
+                return self.workers[name].call({**request, **({"_warmup": True} if self.warmup else {})})
+            finally:
+                if handoff:
+                    self.control_memory("restore")
+
+    def control_memory(self, operation, request=None):
+        """Wait for the actual GPU handoff, even if the LM's output pipe is being drained."""
+        lm = self.workers.get("lm")
+        if lm is None:
+            return
+        ack = self.logs / f"memory-{uuid4().hex}.ack"
+        lm.send(
+            {"control": operation, "ack": str(ack.resolve()), **({"request": request} if request is not None else {})}
+        )
+        try:
+            deadline = None if operation == "audio" else perf_counter() + 120
+            while not ack.exists():
+                if lm.process.poll() is not None:
+                    raise RuntimeError("Language model exited during GPU memory handoff")
+                if deadline is not None and perf_counter() > deadline:
+                    raise TimeoutError(f"Language model did not acknowledge memory {operation}")
+                sleep(0.005)
+            result = ack.read_text(encoding="utf-8")
+            if operation == "audio":
+                try:
+                    return json.loads(result)
+                except json.JSONDecodeError:
+                    raise RuntimeError(f"GPU audio request failed: {result}") from None
+            if result != "ok":
+                raise RuntimeError(f"GPU memory {operation} failed: {result}")
+        finally:
+            ack.unlink(missing_ok=True)
 
     def prepare_dit_condition(self, condition):
         dit = self.workers["dit"]
@@ -206,6 +310,7 @@ class Pipeline:
                 if hold:
                     lm.send({"control": "resume"})
 
+    @one_audio_handoff
     def render_window(self, session: Session, window):
         """Denoise and decode one window, then accept it into the timeline."""
         state = session.state
@@ -294,6 +399,7 @@ class Pipeline:
                 )
             )
 
+    @one_audio_handoff
     def render_whole(self, session: Session, collect_condition=None):
         """Non-streaming: one DiT pass over every frame of the song, then one decode."""
         if collect_condition is not None:
@@ -347,6 +453,9 @@ class Pipeline:
         thread, exactly as ``run`` does for one song."""
         self.restart_exited()
         lm = self.workers["lm"]
+        if self.memory_4gb:
+            self.workers["dit"].wait_ready()
+            self.control_memory("restore")
         jobs = [dict(options=s.options, state=s.state, cancel=str(s.cancel), job_id=uuid4().hex) for s in sessions]
         lm.send({"group": jobs})
         for session, job in zip(sessions, jobs):
@@ -409,6 +518,7 @@ class Pipeline:
                 and not session.cancelled.is_set()
                 and preparing is None
                 and not self.staged
+                and not self.memory_4gb
             ):
                 session.emit("dit_condition_start")
                 if grouped:
@@ -446,6 +556,11 @@ class Pipeline:
                 if self.staged:
                     self.take_stage("lm")
                 lm = self.workers["lm"]
+                if self.memory_4gb:
+                    # Audio startup must finish with its models parked before LM restoration.
+                    if "dit" in self.workers:
+                        self.workers["dit"].wait_ready()
+                    self.control_memory("restore")
                 job_id = uuid4().hex
                 lm.send(
                     dict(
@@ -464,7 +579,10 @@ class Pipeline:
                 if session.options["music"] and not self.staged and "dit" in self.workers:
                     # Overlap the encoders' page-ins with the plan stage; their upload follows right after it.
                     error_stage = "audio"
-                    self.workers["dit"].call({"prefetch_condition": True})
+                    if self.memory_4gb:
+                        self.call_audio("dit", {"prefetch_condition": True})
+                    else:
+                        self.workers["dit"].call({"prefetch_condition": True})
                     error_stage = "ar"
             if session.state:
                 prepare(session.state.get("condition"))
@@ -576,6 +694,11 @@ class Pipeline:
             except Exception as error:
                 # Pause or EOS can leave one preparation outstanding without a window.
                 session.emit("warning", message=f"DiT condition preparation: {error}")
+            if self.memory_4gb and not grouped and "lm" in self.workers:
+                try:
+                    self.control_memory("park")
+                except Exception as error:
+                    session.emit("warning", message=f"Idle model parking: {error}")
             # Keep the terminal event and its searchable snapshot visible together.
             with session.lock:
                 session.emit("status", status=session.status, samples=session.timeline.committed)

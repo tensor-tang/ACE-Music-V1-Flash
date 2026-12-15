@@ -63,6 +63,7 @@ step15-rocm = [
     { name = "diffusers" },
 ]
 vllm = [
+    { name = "nvidia-libnvcomp-cu13", marker = "sys_platform == 'linux'" },
     { name = "torch", version = "2.14.0+cu130", source = { registry = "https://download.pytorch.org/whl/cu130" }, marker = "sys_platform == 'win32'" },
     { name = "torchaudio", version = "2.11.0+cu130", source = { registry = "https://download.pytorch.org/whl/cu130" }, marker = "sys_platform == 'win32'" },
     { name = "torchvision", version = "0.29.0+cu130", source = { registry = "https://download.pytorch.org/whl/cu130" }, marker = "sys_platform == 'win32'" },
@@ -70,6 +71,9 @@ vllm = [
     { name = "triton-windows", marker = "sys_platform == 'win32'" },
     { name = "vllm", version = "0.33.0", source = { url = "https://github.com/aivrar/vllm-windows-build/releases/download/v0.33.0-win-cu130/vllm-0.33.0-cp313-cp313-win_amd64.whl" }, marker = "sys_platform == 'win32'" },
     { name = "vllm", version = "0.34.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'linux'" },
+]
+vram4gb = [
+    { name = "nvidia-libnvcomp-cu13", marker = "sys_platform == 'linux'" },
 ]
 yue2 = [
     { name = "tiktoken" },
@@ -92,6 +96,8 @@ requires-dist = [
     { name = "mlx-dspark", marker = "platform_machine == 'arm64' and sys_platform == 'darwin' and extra == 'mlx'", specifier = "==0.21.3" },
     { name = "mlx-lm", marker = "platform_machine == 'arm64' and sys_platform == 'darwin' and extra == 'mlx'", specifier = ">=0.32.2" },
     { name = "numpy", specifier = ">=2.3" },
+    { name = "nvidia-libnvcomp-cu13", marker = "sys_platform == 'linux' and extra == 'vllm'", specifier = "==6.1.0.15" },
+    { name = "nvidia-libnvcomp-cu13", marker = "sys_platform == 'linux' and extra == 'vram4gb'", specifier = "==6.1.0.15" },
     { name = "py3langid", specifier = ">=0.3,<0.4" },
     { name = "pypinyin", marker = "platform_machine == 'arm64' and sys_platform == 'darwin' and extra == 'mlx'", specifier = ">=0.53,<1" },
     { name = "pypinyin", marker = "extra == 'step10'", specifier = ">=0.53,<1" },
@@ -118,7 +124,7 @@ requires-dist = [
     { name = "vllm", marker = "sys_platform == 'linux' and extra == 'vllm'", specifier = ">=0.34" },
     { name = "vllm", marker = "sys_platform == 'win32' and extra == 'vllm'", url = "https://github.com/aivrar/vllm-windows-build/releases/download/v0.33.0-win-cu130/vllm-0.33.0-cp313-cp313-win_amd64.whl" },
 ]
-provides-extras = ["mlx", "pytorch", "yue2", "step15", "step10", "yue2-rocm", "step15-rocm", "encoder-quant", "vllm"]
+provides-extras = ["vram4gb", "mlx", "pytorch", "yue2", "step15", "step10", "yue2-rocm", "step15-rocm", "encoder-quant", "vllm"]
 
 [[package]]
 name = "agent-detector"
@@ -2845,6 +2851,15 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/6e/ea/d1205eb6f6aa5b2c1437f0953873c81907f1a18d9409b38226c7819b0c15/nvidia_cutlass_dsl_libs_cu13-4.8.0-cp314-cp314-manylinux_2_28_x86_64.whl", hash = "sha256:09d17524a55f40df411616a771b7537be8ee056612681abc705424eebb30ba8e", size = 91951440, upload-time = "2026-09-21T03:41:40.56Z" },
     { url = "https://files.pythonhosted.org/packages/fe/db/d552e5b7866a269cd8a1dab73cd8e03df946ee0c801b35195b607aebad76/nvidia_cutlass_dsl_libs_cu13-4.8.0-cp314-cp314t-manylinux_2_28_aarch64.whl", hash = "sha256:e73a78a79304e71d3832bdfbcbb52a5245e28fe49a8a1a61dbebbfca562184c0", size = 91011670, upload-time = "2026-09-21T03:42:24.743Z" },
     { url = "https://files.pythonhosted.org/packages/76/9a/8c0cf995e2949ccfcffbab7f667407011eef384b5812e56d0e3541992763/nvidia_cutlass_dsl_libs_cu13-4.8.0-cp314-cp314t-manylinux_2_28_x86_64.whl", hash = "sha256:4bd241512a43bb936e34a76fafe9b13f8c282f0fa6041e2cc5fcb6cab47f5097", size = 91961820, upload-time = "2026-09-21T03:42:44.376Z" },
+]
+
+[[package]]
+name = "nvidia-libnvcomp-cu13"
+version = "6.1.0.15"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/58/70/0d82c40edf1cd7cae2d77c18244c88ab76055ad282af2eab68a1cf25c36a/nvidia_libnvcomp_cu13-6.1.0.15-py3-none-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:4c608c1feba665a84d77f4c25cecb990bb0ab7b3d698541951a2fd3f9b6e98d3", size = 40550973, upload-time = "2026-12-01T18:28:57.455Z" },
+    { url = "https://files.pythonhosted.org/packages/d5/a5/eef13e7adb6cbe4180aa171a55b29018ab67e2889999fd162a2410681e1e/nvidia_libnvcomp_cu13-6.1.0.15-py3-none-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:b31fb4cce395ecb0dcf33be08735e9efc37df780112626c15bbd15522a10ecf0", size = 36430007, upload-time = "2026-12-01T18:29:20.757Z" },
 ]
 
 [[package]]

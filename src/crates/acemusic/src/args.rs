@@ -176,6 +176,7 @@ fn service_options(command: Command) -> Command {
                 .conflicts_with_all(["target", "bits"]),
         )
         .arg(flag("staged", "Unload LM before audio inference; disables streaming overlap"))
+        .arg(flag("vram-4gb", "Single-GPU 4 GB mode; preserve precision, swap weights and caches through host RAM"))
         .arg(flag("fixed-window", "Use fixed 768-frame audio workers (already enabled)"));
     for (name, help) in [
         (

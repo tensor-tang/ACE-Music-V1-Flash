@@ -160,6 +160,8 @@ Options:
           vLLM language model precision; defaults to the choice for this GPU [possible values: bf16, int8, int4, fp8, mxfp8]
       --staged
           Unload LM before audio inference; disables streaming overlap
+      --vram-4gb
+          Single-GPU 4 GB mode; preserve precision, swap weights and caches through host RAM
       --fixed-window
           Use fixed 768-frame audio workers (already enabled)
       --models <models>
@@ -253,6 +255,8 @@ Options:
           vLLM language model precision; defaults to the choice for this GPU [possible values: bf16, int8, int4, fp8, mxfp8]
       --staged
           Unload LM before audio inference; disables streaming overlap
+      --vram-4gb
+          Single-GPU 4 GB mode; preserve precision, swap weights and caches through host RAM
       --fixed-window
           Use fixed 768-frame audio workers (already enabled)
       --models <models>

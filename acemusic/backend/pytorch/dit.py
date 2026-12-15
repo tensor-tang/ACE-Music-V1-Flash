@@ -22,6 +22,7 @@ from ...timeline import WINDOW_FRAMES
 from . import compiled
 from . import encoder_quant
 from .compiled import Compiled
+from .memory_4gb import BlockSwap, enabled as memory_4gb
 from .dit_model import FlowText2Music
 from .dit_noise import seeded_noise
 from ...solver import DEFAULT_SAMPLER, evaluations
@@ -120,7 +121,7 @@ class AceMusicFlashDiT:
         # never moves the DiT out of device memory (shared_memory).
         self.shared = shared_memory(self.device)
         gpu = is_gpu_type(self.device.type) or self.device.type == "xpu"
-        self.low_vram = self.shared or (gpu and os.environ.get("ACEMUSIC_LOW_VRAM") == "1")
+        self.low_vram = self.shared or (gpu and (os.environ.get("ACEMUSIC_LOW_VRAM") == "1" or memory_4gb()))
         self.park_encoders = self.low_vram or (gpu and os.environ.get("ACEMUSIC_PARK_ENCODERS") == "1")
         kernels = load_kernels(self.device)
         self.gdn_backend = kernel_name(kernels[1])
@@ -184,6 +185,7 @@ class AceMusicFlashDiT:
             "model.final_norm.weight",
             config["tower"],
             bidirectional=True,
+            host=memory_4gb(),
         )
         # The empty-text embeddings serve guidance; generation here runs at guidance scale one.
         for key in ("prompt_null_emb", "lyrics_null_emb"):
@@ -194,7 +196,19 @@ class AceMusicFlashDiT:
             model = FlowText2Music(config["tower"]["hidden_size"], config["text_tower"]["hidden_size"], state)
         model.load_state_dict(state, strict=True, assign=True)
         model.transformer = backbone
-        self.model = model.to(self.device).eval().requires_grad_(False)
+        self.swap = None
+        if memory_4gb():
+            # Never upload the complete backbone, including during startup.
+            self.swap = BlockSwap(backbone.layers, self.device)
+            for child in model.children():
+                if child is not backbone:
+                    child.to(self.device)
+            backbone.norm.to(self.device)
+            for layer in backbone.layers[len(self.swap.modules) :]:
+                layer.to(self.device)
+            self.model = model.eval().requires_grad_(False)
+        else:
+            self.model = model.to(self.device).eval().requires_grad_(False)
         # TorchInductor only with ACEMUSIC_COMPILE=1 (compiled.py): the audio decoder
         # compiles by default, but prompt, lyrics and window lengths differ from song to
         # song, so here each new sequence length would cost a compile of its own.
@@ -279,6 +293,7 @@ class AceMusicFlashDiT:
         if (
             self.low_vram
             and not self.shared
+            and not memory_4gb()
             and any(text not in self.text_cache[name] for name, text in zip(("prompt", "lyric"), texts))
         ):
             # An encoder takes the room of the DiT while it runs, then gives it back. Not on an

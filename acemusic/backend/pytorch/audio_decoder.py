@@ -13,6 +13,7 @@ from torch.nn.utils.parametrize import remove_parametrizations
 from ...host.accelerator import is_gpu_type
 from . import compiled
 from .compiled import Compiled
+from .memory_4gb import enabled as memory_4gb
 from .audio_decoder_model import SnakeBeta1d, SnakeBeta2d, SpecDecoder, istft_center_true
 
 
@@ -85,6 +86,17 @@ class AceMusicFlashAudioDecoder:
         if self.half:
             self.model.half()
         self.model.to(self.device)
+        self.prefix_modules = []
+        self.prefix_weights = []
+        if memory_4gb() and not self.half:
+            from .residency import Resident
+
+            # Preserve an explicitly selected FP32 decoder. Its 488 MiB shared
+            # prefix waits on the host while full-resolution branches run.
+            self.prefix_modules = [self.model.bottleneck_block, self.model.pre_split_block]
+            self.prefix_weights = [Resident(module, self.device) for module in self.prefix_modules]
+            for resident in self.prefix_weights:
+                resident.leave()
         self.chunk = config.get("chunk_frames", 128)
         # TorchInductor by default (compiled.py, ACEMUSIC_COMPILE=0 to turn it off). Every
         # chunk but a short song's only one has chunk_frames frames, so the network is
@@ -94,6 +106,14 @@ class AceMusicFlashAudioDecoder:
             if compiled.enabled(self.device, default=True)
             else self.model
         )
+        if getattr(self, "prefix_weights", None):
+            compile_prefix = compiled.enabled(self.device, default=True)
+            self.prefix_forward = (
+                Compiled(self.model.prefix, "decoder prefix", dynamic=False) if compile_prefix else self.model.prefix
+            )
+            self.branch_forward = (
+                Compiled(self.model._branch, "decoder branch", dynamic=False) if compile_prefix else self.model._branch
+            )
         self.overlap = config.get("chunk_overlap", 32)
         self.samples_per_latent = config.get("samples_per_latent", 1920)
 
@@ -102,7 +122,19 @@ class AceMusicFlashAudioDecoder:
         """Run the trained spectral head and the same centered inverse STFT as the reference."""
         features = latent.T.unsqueeze(0)
         network = self.forward if len(latent) == self.chunk else self.model
-        left, right = network(features.half() if self.half else features)
+        if getattr(self, "prefix_weights", None):
+            for resident in self.prefix_weights:
+                resident.enter()
+            try:
+                prefix = (self.prefix_forward if len(latent) == self.chunk else self.model.prefix)(features)
+            finally:
+                for resident in self.prefix_weights:
+                    resident.leave()
+                torch.cuda.empty_cache()
+            branch = self.branch_forward if len(latent) == self.chunk else self.model._branch
+            left, right = (branch(piece) for piece in torch.chunk(prefix, 2, dim=1))
+        else:
+            left, right = network(features.half() if self.half else features)
         stereo = torch.cat((left, right), dim=0).float()
         spectrum = torch.complex(stereo[:, 0], stereo[:, 1]).transpose(1, 2)
         spectrum = F.pad(spectrum, (0, 0, 0, 1))  # the head omits the Nyquist bin

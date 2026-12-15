@@ -1992,6 +1992,7 @@ function showGenerationModel(found) {
 }
 const showLaunch=(found)=>{
   launchPlan=found;
+  $("launch-vram_4gb").checked=Boolean(found.saved?.vram_4gb);
   showGenerationModel(found);
   serviceLog=found.log||null;
   showServiceLog();
@@ -2034,7 +2035,7 @@ const launchChoices=()=>{
   if (!launchPlan) return undefined;
   const select=$("launch-loop-depth");
   const depth=select.disabled ? launchPlan.saved?.loop_depth : Number(select.value);
-  const shared={loop_depth:depth};
+  const shared={loop_depth:depth,vram_4gb:$("launch-vram_4gb").checked};
   const model=$("launch-model");
   if (!model.disabled && model.value) {
     shared.model=model.value;
@@ -2088,7 +2089,7 @@ function appliedChoices(found, config) {
 function overriddenChoices(found, applied) {
   const saved=found?.saved;
   if (saved?.mode!=="manual") return [];
-  return ["precision","staged",...LAUNCH_SWITCHES,"audio_vram_gib","gpu_memory_utilization","kv_cache_memory_bytes","compile_audio"]
+  return ["vram_4gb","precision","staged",...LAUNCH_SWITCHES,"audio_vram_gib","gpu_memory_utilization","kv_cache_memory_bytes","compile_audio"]
     .filter((key)=>key in saved && key in applied && saved[key]!==applied[key]);
 }
 function runtimeFacts() {
@@ -2132,6 +2133,7 @@ function runtimeFacts() {
     if (applied.audio_vram_gib) on.push(t("settings.runtime.audio_cap",{n:applied.audio_vram_gib}));
     add("settings.runtime.switches",on.length ? on.join(t("list.separator")) : t("settings.runtime.none"));
   }
+  if (applied.vram_4gb) add("settings.vram_4gb", "4 GB");
   const memory=[];
   if (applied.gpu_memory_utilization) memory.push(t("settings.runtime.share",{percent:Math.round(applied.gpu_memory_utilization*100)}));
   if (applied.kv_cache_memory_bytes) memory.push(t("settings.runtime.kv",{n:Math.round(applied.kv_cache_memory_bytes/2**20)}));

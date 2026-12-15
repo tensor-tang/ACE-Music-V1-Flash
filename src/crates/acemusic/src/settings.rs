@@ -113,7 +113,8 @@ impl ModelSwitch {
 /// The fields a manual launch may set besides `mode` and `loop_depth`: the plan's, and two
 /// that no plan sets. `with_drafter` turns the prepared drafter on or off, `compile_audio`
 /// becomes `ACEMUSIC_COMPILE`; left out, the service and the executor decide as before.
-pub const LAUNCH_CHOICES: [&str; 10] = [
+pub const LAUNCH_CHOICES: [&str; 11] = [
+    "vram_4gb",
     "precision",
     "staged",
     "low_vram",
@@ -143,7 +144,7 @@ pub fn check_launch_choice(name: &str, value: &Value) -> Result<()> {
             }
             true
         }
-        "staged" | "low_vram" | "split_vocab" | "decoder_half" | "with_drafter"
+        "vram_4gb" | "staged" | "low_vram" | "split_vocab" | "decoder_half" | "with_drafter"
         | "compile_audio" => value.is_boolean(),
         "audio_vram_gib" | "gpu_memory_utilization" => value.as_f64().is_some_and(|n| n > 0.0),
         "kv_cache_memory_bytes" => value.as_u64().is_some_and(|n| n > 0),
@@ -168,6 +169,10 @@ pub fn checked_launch(launch: &Value) -> Result<Value> {
     }
     let mut checked = serde_json::Map::new();
     checked.insert("mode".into(), mode.into());
+    if let Some(value) = fields.get("vram_4gb") {
+        check_launch_choice("vram_4gb", value)?;
+        checked.insert("vram_4gb".into(), value.clone());
+    }
     // Core depth is independent of hardware tuning and applies in every launch mode.
     if let Some(depth) = fields.get("loop_depth") {
         if !depth.as_u64().is_some_and(|n| (1..=3).contains(&n)) {
@@ -212,6 +217,15 @@ pub fn checked_launch(launch: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn single_card_memory_switch_is_independent_of_automatic_tuning() {
+        for mode in ["auto", "manual", "off"] {
+            let value = json!({"mode": mode, "vram_4gb": true});
+            assert_eq!(checked_launch(&value).unwrap(), value);
+        }
+        assert!(checked_launch(&json!({"mode":"auto", "vram_4gb":"yes"})).is_err());
+    }
 
     fn refusal(launch: Value) -> String {
         checked_launch(&launch).unwrap_err().to_string()

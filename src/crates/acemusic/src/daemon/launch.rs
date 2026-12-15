@@ -23,6 +23,7 @@ pub struct Flags {
     pub explicit_drafter: bool,
     pub music_drafter_target: Option<std::path::PathBuf>,
     pub staged: bool,
+    pub vram_4gb: bool,
     pub kv_cache: bool,
     pub gpu_memory_utilization: bool,
     /// An explicit audio or language model device uses the caller's CUDA numbering.
@@ -115,6 +116,69 @@ pub fn decide(
         staged: flags.staged,
         report: Value::Null,
     };
+    let strict_memory = flags.vram_4gb
+        || environment("ACEMUSIC_VRAM_4GB")
+            .map(|value| value == "1")
+            .unwrap_or(saved["vram_4gb"].as_bool().unwrap_or(false));
+    if strict_memory {
+        // This switch changes residency only. In particular, do not inherit a small
+        // GPU recommendation's quantization, loop depth or half-precision settings.
+        launch
+            .environment
+            .push(("ACEMUSIC_VRAM_4GB".into(), "1".into()));
+        launch.arguments.extend([
+            "--backend".into(),
+            "pytorch".into(),
+            "--lm-backend".into(),
+            "vllm".into(),
+        ]);
+        let precision = flags
+            .precision
+            .or_else(|| {
+                if mode == "manual" {
+                    saved["precision"].as_str().and_then(Precision::parse)
+                } else {
+                    None
+                }
+            })
+            .unwrap_or(Precision::Bf16);
+        if !flags.bits && flags.target.is_none() && precision != Precision::Bf16 {
+            launch.arguments.extend([
+                "--target".into(),
+                models
+                    .join(format!("lm-{}", precision.name()))
+                    .to_string_lossy()
+                    .into_owned(),
+            ]);
+        }
+        launch.staged = flags.staged || (mode == "manual" && saved["staged"] == true);
+        let mut applied = json!({
+            "vram_4gb": true, "precision": precision, "staged": launch.staged,
+            "language_model": "vllm", "audio": "pytorch"
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        if mode == "manual" {
+            if let Some(wanted) = saved["decoder_half"].as_bool() {
+                let effective = match environment("ACEMUSIC_DECODER_HALF") {
+                    Some(value) => value == "1",
+                    None => {
+                        launch.environment.push((
+                            "ACEMUSIC_DECODER_HALF".into(),
+                            if wanted { "1" } else { "0" }.into(),
+                        ));
+                        wanted
+                    }
+                };
+                applied.insert("decoder_half".into(), json!(effective));
+            }
+            compile_audio(saved, environment, &mut launch, &mut applied);
+        }
+        report["applied"] = Value::Object(applied);
+        launch.report = report;
+        return launch;
+    }
     // A Moore Threads card has no measured row to plan with, but its workers are known: the
     // MUSA build of vLLM, PyTorch audio, and the released drafter when `drafter/` is
     // installed. That is the configuration the MUSA measurements were taken with, so the
@@ -566,6 +630,22 @@ pub fn summary(report: &Value) -> String {
 mod tests {
     use super::*;
     use acemusic::hardware::{Family, Gpu};
+
+    #[test]
+    fn memory_mode_preserves_manual_decoder_precision_and_generation_mode() {
+        let chosen = decide(
+            &computer(4, Family::Ampere),
+            &Flags::default(),
+            &json!({"mode":"manual", "vram_4gb":true, "precision":"bf16", "decoder_half":false, "compile_audio":false, "staged":true}),
+            &models(&["lm"]),
+            &|_| None,
+        );
+        assert!(chosen.staged);
+        assert_eq!(chosen.report["applied"]["precision"], "bf16");
+        assert_eq!(variable(&chosen, "ACEMUSIC_DECODER_HALF"), Some("0"));
+        assert_eq!(variable(&chosen, "ACEMUSIC_COMPILE"), Some("0"));
+        assert_eq!(variable(&chosen, "ACEMUSIC_VRAM_4GB"), Some("1"));
+    }
 
     fn computer(gib: u64, family: Family) -> Hardware {
         Hardware {

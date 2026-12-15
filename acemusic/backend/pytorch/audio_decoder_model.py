@@ -279,6 +279,12 @@ class SpecDecoder(nn.Module):
         self.output_conv = weight_norm(nn.Conv2d(C0, 2, kernel_size=(7, 7), padding=3))
 
     def forward(self, embedding: torch.Tensor):
+        z = self.prefix(embedding)
+        z_left, z_right = torch.chunk(z, 2, dim=1)
+        return self._branch(z_left), self._branch(z_right)
+
+    def prefix(self, embedding: torch.Tensor):
+        """Shared stereo prefix, separable from the large independent branches."""
         z = self.bottleneck_block(embedding)  # (B, 64*C0, T)
         B, _, T_out = z.shape
         # Split the bottleneck's channels into 8 frequency bins; reshaping the contiguous
@@ -286,10 +292,7 @@ class SpecDecoder(nn.Module):
         z = z.reshape(B, 8 * self.C0, 8, T_out).permute(0, 1, 3, 2)  # (B, 8*C0, T, 8)
         z = self.pre_split_block(z)  # (B, 16*C0, T, 8)
 
-        z_left, z_right = torch.chunk(z, 2, dim=1)  # each a view of (B, 8*C0, T, 8)
-        # The two channels are independent, so one branch runs at a time: running them
-        # together would hold both at full resolution, which is the peak of the whole model.
-        return self._branch(z_left), self._branch(z_right)
+        return z
 
     def _branch(self, z: torch.Tensor) -> torch.Tensor:
         """Take one stereo channel's spectrum through the shared decoder stages."""

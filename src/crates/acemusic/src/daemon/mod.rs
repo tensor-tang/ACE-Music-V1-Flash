@@ -881,6 +881,7 @@ fn serve_once(
             explicit_drafter: given("drafter"),
             music_drafter_target: saved["music_drafter_target"].as_str().map(PathBuf::from),
             staged: options.get_flag("staged"),
+            vram_4gb: options.get_flag("vram-4gb"),
             kv_cache: given("kv-cache-memory-bytes"),
             gpu_memory_utilization: given("gpu-memory-utilization"),
             explicit_device: given("audio-device") || given("lm-device"),

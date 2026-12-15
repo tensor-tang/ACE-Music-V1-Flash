@@ -27,6 +27,12 @@ class AceNativeFlashLoop2(AceLoopedQwen35ForConditionalGeneration):
     """
 
     def __init__(self, *, vllm_config, prefix="model"):
+        from .memory_4gb import enabled as memory_4gb
+
+        if memory_4gb():
+            from .lossless import install_vllm
+
+            install_vllm()
         compiler_libraries = expose_nvrtc_builtins(vllm_config.model_config.quantization)
         super().__init__(vllm_config=vllm_config, prefix=prefix)
         self._compiler_libraries = compiler_libraries
@@ -95,7 +101,9 @@ class AceNativeFlashLoop2(AceLoopedQwen35ForConditionalGeneration):
         token_positions = positions[0] if positions.ndim == 2 else positions
         write = F.linear(hidden + residual, self.injection_projection) * self.injection_scale
         self.loop_write = write
-        kwargs["hidden_states"] = inject(self.initial_state[token_positions], self.injection_decay, write, self.ortho_eps)
+        kwargs["hidden_states"] = inject(
+            self.initial_state[token_positions], self.injection_decay, write, self.ortho_eps
+        )
         kwargs["residual"] = None
         return args, kwargs
 

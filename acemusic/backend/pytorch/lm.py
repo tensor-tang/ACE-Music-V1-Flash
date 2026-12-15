@@ -159,8 +159,7 @@ def musa_options(*, max_num_seqs, context, speculative=False):
     return options
 
 
-
-def configure_architecture(config, *, architecture, injection_path, vocab_split_limit=None):
+def configure_architecture(config, *, architecture, injection_path, vocab_split_limit=None, lossless_revision=None):
     """Give each core visit a native cache slot before vLLM allocates its caches."""
     from .lm_loop import configure_loop
 
@@ -168,6 +167,8 @@ def configure_architecture(config, *, architecture, injection_path, vocab_split_
     if hasattr(config, "text_config"):
         config.architectures = [architecture]
         config.ace_vocab_split_limit = vocab_split_limit
+        if lossless_revision is not None:
+            config.ace_lossless_revision = lossless_revision
     return config
 
 
@@ -253,6 +254,22 @@ class AceMusicFlashLoopLM(LMStages):
 
         if apc:
             options["mamba_cache_mode"] = "align"
+        from .memory_4gb import cache_bytes, enabled as memory_4gb, storage_format
+
+        self.memory_4gb = memory_4gb()
+        self.memory_parked = False
+        if self.memory_4gb:
+            os.environ.setdefault("VLLM_WORKER_MULTIPROC_METHOD", "spawn")
+            available = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1
+            threads = 1 if os.environ.get("ACEMUSIC_4GB_CPU_HEAD") == "0" else min(64, available)
+            os.environ.setdefault("OMP_NUM_THREADS", str(threads))
+            os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
+            os.environ.setdefault("KMP_BLOCKTIME", "0")
+            os.environ.setdefault("GOMP_SPINCOUNT", "0")
+            # Do not initialize CUDA in this frontend process. The single engine
+            # worker owns the only GPU context, including the audio models.
+            kv_cache_memory_bytes = cache_bytes(self.loop_depth)
+            gpu_memory_utilization = 0.01
         if kv_cache_memory_bytes is None or gpu_memory_utilization is None:
             # vLLM's defaults (a 0.92 share, the cache from what is left) assume it owns the
             # card; the DiT and the decoder share it, so what was not given is sized to it.
@@ -265,10 +282,24 @@ class AceMusicFlashLoopLM(LMStages):
             gpu_memory_utilization = share if gpu_memory_utilization is None else gpu_memory_utilization
         options["kv_cache_memory_bytes"] = kv_cache_memory_bytes
         options["gpu_memory_utilization"] = gpu_memory_utilization
+        if self.memory_4gb:
+            options.update(
+                enable_prompt_embeds=True,
+                kv_cache_memory_bytes=kv_cache_memory_bytes,
+                gpu_memory_utilization=0.01,
+                enable_sleep_mode=True,
+                sleep_mode_offload_cudagraph=True,
+                worker_extension_cls=f"{__package__}.memory_4gb.PreserveCacheWorker",
+                compilation_config={"cudagraph_capture_sizes": [1, 2, 4]},
+            )
         # ACEMUSIC_SPLIT_VOCAB=1 keeps the embedding's text rows off the GPU in the music
         # stage (lm_vocab_split), on the native CUDA adapter. A drafter should then be one
         # reduced by lm_reduce_drafter.py, or it brings a full table of its own.
-        self.split_vocab = os.environ.get("ACEMUSIC_SPLIT_VOCAB") == "1" and architecture == NATIVE_ARCHITECTURE
+        self.split_vocab = (
+            not self.memory_4gb
+            and os.environ.get("ACEMUSIC_SPLIT_VOCAB") == "1"
+            and architecture == NATIVE_ARCHITECTURE
+        )
         if self.split_vocab:
             # vLLM then computes the input embeddings outside the compiled backbone.
             options["enable_prompt_embeds"] = True
@@ -295,7 +326,7 @@ class AceMusicFlashLoopLM(LMStages):
             language_model_only=True,
             max_model_len=self.context,
             max_num_seqs=MAX_NUM_SEQS,
-            max_num_batched_tokens=16384,
+            max_num_batched_tokens=64 if self.memory_4gb else 16384,
             enable_prefix_caching=apc,
             enforce_eager=enforce_eager,
             hf_overrides=partial(
@@ -303,6 +334,9 @@ class AceMusicFlashLoopLM(LMStages):
                 architecture=architecture,
                 injection_path=str(checkpoint / "loop/weights.safetensors"),
                 vocab_split_limit=self.text_limit if self.split_vocab else None,
+                # ANS and packed storage have different encoded tensor shapes.
+                # They must never reuse one another's AOT compilation artifacts.
+                lossless_revision=f"5-{storage_format()}" if self.memory_4gb else None,
             ),
             logits_processors=[
                 f"{__package__}.lm_vocab_limit:TextVocabLimit",
@@ -313,15 +347,14 @@ class AceMusicFlashLoopLM(LMStages):
             # Applied last: eager model code, a full decode graph, FlashAttention and one
             # prefill batch. Each value is overridable, see ``musa_options``.
             options.update(
-                musa_options(
-                    max_num_seqs=MAX_NUM_SEQS, context=self.context, speculative=drafter is not None
-                )
+                musa_options(max_num_seqs=MAX_NUM_SEQS, context=self.context, speculative=drafter is not None)
             )
         if self.split_vocab:
             options["logits_processors"].insert(0, f"{__package__}.lm_vocab_split:StageMarker")
             # The split embedding follows the stage of the request admitted last, so its
             # requests must not share a batch with another stage's.
             self.max_batch = 1
+
         self.loop = None
         self.holding = Lock()
         if async_stream:
@@ -337,6 +370,27 @@ class AceMusicFlashLoopLM(LMStages):
             self.llm = LLM(**options)
             self.engine = self.llm.llm_engine
             self.max_batch = 1
+
+        if self.memory_4gb:
+            self.control_memory("park")
+
+    def control_memory(self, operation):
+        """Pause scheduling, then preserve weights, graphs and every request's cache."""
+        if not self.memory_4gb or self.loop is None:
+            raise RuntimeError("4 GB memory scheduling requires the asynchronous vLLM worker")
+        if operation == "park" and not self.memory_parked:
+            self.call(self.engine.pause_generation(mode="keep", clear_cache=False))
+            self.call(self.engine.collective_rpc("park_music_memory"))
+            self.memory_parked = True
+        elif operation == "restore" and self.memory_parked:
+            self.call(self.engine.collective_rpc("restore_music_memory"))
+            self.call(self.engine.resume_generation())
+            self.memory_parked = False
+
+    def control_audio(self, request):
+        if not self.memory_parked:
+            raise RuntimeError("Audio requested before the language model released GPU memory")
+        return self.call(self.engine.collective_rpc("run_music_audio", args=(request,)))[0]
 
     def start_loop(self):
         """Run the engine's event loop on a thread of its own, shared by every job's thread."""
@@ -453,6 +507,9 @@ class AceMusicFlashLoopLM(LMStages):
     def close(self):
         """Stop the engine's worker processes and its event loop."""
         if self.loop is not None:
+            if getattr(self, "memory_4gb", False) and self.memory_parked:
+                # vLLM's CUDA pool destructor expects mapped allocations.
+                self.control_memory("restore")
 
             async def shutdown():
                 self.engine.shutdown()
@@ -477,9 +534,7 @@ class AceMusicFlashLoopLM(LMStages):
         # The window penalty and the text stages' vocabulary limits are the two logits processors.
         extra = {}
         if chosen["window"]:
-            extra.update(
-                ace_penalty=chosen["penalty"], ace_window=chosen["window"], ace_stage_history=history
-            )
+            extra.update(ace_penalty=chosen["penalty"], ace_window=chosen["window"], ace_stage_history=history)
         if stage == "plan":
             # As on MLX and C++: the plan may write any token but a music token.
             extra.update(ace_vocab_block=[self.first, self.last])

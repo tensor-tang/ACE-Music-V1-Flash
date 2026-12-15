@@ -12,21 +12,29 @@ class Resident:
     RAM the OS cannot page out; ``pin=False`` keeps ordinary memory.
     """
 
-    def __init__(self, module, device, *, pin=True):
+    def __init__(self, module, device, *, pin=True, exclude=()):
         self.device = device
         self.slots = []
         hosts = {}
+        excluded = {id(owner) for child in exclude for owner in child.modules()}
+        first = None
         for owner in module.modules():
+            if id(owner) in excluded:
+                continue
             for store in (owner._parameters, owner._buffers):
                 for name, tensor in store.items():
                     if tensor is None:
                         continue
+                    if first is None:
+                        first = tensor
                     # Tensors registered twice stay one tensor on the device.
                     if id(tensor) not in hosts:
                         host = tensor.detach().to("cpu")
                         hosts[id(tensor)] = host.pin_memory() if pin else host
                     self.slots.append((store, name, hosts[id(tensor)], isinstance(tensor, torch.nn.Parameter)))
-        self.on_device = next(module.parameters()).device.type == torch.device(device).type
+        self.on_device = first is not None and first.device == torch.device(device)
+        if first is not None and torch.device(device).index is None:
+            self.on_device = first.device.type == torch.device(device).type
 
     def _place(self, on_device):
         if on_device == self.on_device:

@@ -41,11 +41,14 @@ def take_turns(dit, decoder, device):
     import torch
 
     from .residency import Resident
+    from .memory_4gb import enabled as memory_4gb
 
-    dit_weights = Resident(dit.model, device)
-    decoder_weights = Resident(decoder.model, device)
+    swap = getattr(dit, "swap", None)
+    dit_weights = Resident(dit.model, device, exclude=swap.modules if swap else ())
+    decoder_weights = Resident(decoder.model, device, exclude=getattr(decoder, "prefix_modules", ()))
     # Until its first window the DiT waits in host memory, like the text encoders.
     dit_weights.leave()
+    decoder_weights.leave()
     gpu_api(device.type).empty_cache()
 
     class Dit:
@@ -57,6 +60,7 @@ def take_turns(dit, decoder, device):
         def prepare_condition(condition):
             # The text encoders visit next; the DiT's own copy must be the one in host memory.
             dit_weights.leave()
+            decoder_weights.leave()
             return dit.prepare_condition(condition)
 
         @staticmethod
@@ -67,6 +71,8 @@ def take_turns(dit, decoder, device):
             try:
                 return dit.generate(*args, **kwargs)
             finally:
+                if memory_4gb():
+                    dit_weights.leave()
                 gpu_api(device.type).empty_cache()
 
     class Decoder:
@@ -75,10 +81,15 @@ def take_turns(dit, decoder, device):
             dit_weights.leave()
             gpu_api(device.type).empty_cache()
             decoder_weights.enter()
-            for piece in decoder.iter_pcm(latent, start_sample=start_sample):
-                piece = piece.float().cpu()
+            try:
+                for piece in decoder.iter_pcm(latent, start_sample=start_sample):
+                    piece = piece.float().cpu()
+                    gpu_api(device.type).empty_cache()
+                    yield piece
+            finally:
+                if memory_4gb():
+                    decoder_weights.leave()
                 gpu_api(device.type).empty_cache()
-                yield piece
 
         @classmethod
         def decode(cls, latent, *, start_sample=0):
@@ -192,6 +203,7 @@ def serve(args):
 
     from .audio_decoder import AceMusicFlashAudioDecoder
     from .dit import AceMusicFlashDiT, shared_memory
+    from .memory_4gb import enabled as memory_4gb
 
     device = select_device(args.device)
     gpu = is_gpu_type(device.type) or device.type == "xpu"
@@ -206,7 +218,7 @@ def serve(args):
     # On an integrated GPU, taking turns would keep a pinned host copy of both models in the
     # same RAM the GPU allocates from: one copy of each stays on the device instead.
     shared = shared_memory(device)
-    low_vram = gpu and os.environ.get("ACEMUSIC_LOW_VRAM") == "1" and not shared
+    low_vram = gpu and (os.environ.get("ACEMUSIC_LOW_VRAM") == "1" or memory_4gb()) and not shared
     if shared:
         log.info(
             "integrated GPU: its memory is system RAM, so the weights stay on {} with no host copy, "
@@ -218,7 +230,7 @@ def serve(args):
         # One decoder chunk needs about 1.2 GiB of activations in float16, but the caching
         # allocator reserves several times that unless it is capped. Under the cap it frees
         # cached blocks before asking for more.
-        budget = float(os.environ.get("ACEMUSIC_AUDIO_VRAM_GIB", "4")) * 2**30
+        budget = (2.6 if memory_4gb() else float(os.environ.get("ACEMUSIC_AUDIO_VRAM_GIB", "4"))) * 2**30
         total = gpu_api(device.type).get_device_properties(device).total_memory
         gpu_api(device.type).set_per_process_memory_fraction(min(1.0, budget / total), device.index or 0)
 
